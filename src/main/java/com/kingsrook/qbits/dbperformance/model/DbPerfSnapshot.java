@@ -26,6 +26,7 @@ import java.time.Instant;
 import com.kingsrook.qqq.backend.core.model.data.QField;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.data.QRecordEntity;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
 
 
 /*******************************************************************************
@@ -119,8 +120,11 @@ public class DbPerfSnapshot extends QRecordEntity
    @QField
    private Integer storedStatementCount;
 
-   @QField
+   @QField(isEditable = false, dynamicDefaultValueBehavior = DynamicDefaultValueBehavior.CREATE_DATE)
    private Instant createDate;
+
+   @QField(isEditable = false, dynamicDefaultValueBehavior = DynamicDefaultValueBehavior.MODIFY_DATE)
+   private Instant modifyDate;
 
    @QField
    private Long rawXactCommit;
@@ -1258,6 +1262,34 @@ public class DbPerfSnapshot extends QRecordEntity
    public DbPerfSnapshot withRawStatementStatsReset(Instant rawStatementStatsReset)
    {
       this.rawStatementStatsReset = rawStatementStatsReset;
+      return (this);
+   }
+
+
+   /*******************************************************************************
+    ** Getter for modifyDate.
+    *******************************************************************************/
+   public Instant getModifyDate()
+   {
+      return (this.modifyDate);
+   }
+
+
+   /*******************************************************************************
+    ** Setter for modifyDate.
+    *******************************************************************************/
+   public void setModifyDate(Instant modifyDate)
+   {
+      this.modifyDate = modifyDate;
+   }
+
+
+   /*******************************************************************************
+    ** Fluent setter for modifyDate.
+    *******************************************************************************/
+   public DbPerfSnapshot withModifyDate(Instant modifyDate)
+   {
+      this.modifyDate = modifyDate;
       return (this);
    }
 }
