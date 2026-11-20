@@ -609,3 +609,94 @@ SELECT 'DEADLOCKS', 'Deadlocks', 'Transactions that deadlocked and were cancelle
 -- changeset qbit-db-performance:34
 -- comment: Repeated Statements: the sampling rate of each window, so repeat counts can be read at scale.
 ALTER TABLE db_perf_repeat_pattern ADD COLUMN IF NOT EXISTS sample_rate DECIMAL(5,4);
+
+-- changeset qbit-db-performance:35
+-- comment: Query Snapshots: Created and Modified dates. Existing rows get captured_at. The column default covers rows written by a release that does not set them.
+ALTER TABLE db_perf_query_snapshot ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE db_perf_query_snapshot ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+UPDATE db_perf_query_snapshot SET create_date = captured_at, modify_date = captured_at WHERE captured_at IS NOT NULL;
+
+-- changeset qbit-db-performance:36
+-- comment: Table Snapshots: Created and Modified dates. Existing rows get captured_at. The column default covers rows written by a release that does not set them.
+ALTER TABLE db_perf_table_snapshot ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE db_perf_table_snapshot ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+UPDATE db_perf_table_snapshot SET create_date = captured_at, modify_date = captured_at WHERE captured_at IS NOT NULL;
+
+-- changeset qbit-db-performance:37
+-- comment: Activity Samples: Created and Modified dates. Existing rows get captured_at. The column default covers rows written by a release that does not set them.
+ALTER TABLE db_perf_activity_sample ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE db_perf_activity_sample ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+UPDATE db_perf_activity_sample SET create_date = captured_at, modify_date = captured_at WHERE captured_at IS NOT NULL;
+
+-- changeset qbit-db-performance:38
+-- comment: Connection Samples: Created and Modified dates. Existing rows get captured_at. The column default covers rows written by a release that does not set them.
+ALTER TABLE db_perf_connection_sample ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE db_perf_connection_sample ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+UPDATE db_perf_connection_sample SET create_date = captured_at, modify_date = captured_at WHERE captured_at IS NOT NULL;
+
+-- changeset qbit-db-performance:39
+-- comment: Query Plans: Created and Modified dates. Existing rows get requested_at. The column default covers rows written by a release that does not set them.
+ALTER TABLE db_perf_explain ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE db_perf_explain ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+UPDATE db_perf_explain SET create_date = requested_at, modify_date = requested_at WHERE requested_at IS NOT NULL;
+
+-- changeset qbit-db-performance:40
+-- comment: Query Daily: Created and Modified dates. Existing rows get the time of the migration. The column default covers rows written by a release that does not set them.
+ALTER TABLE db_perf_query_daily ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE db_perf_query_daily ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+
+-- changeset qbit-db-performance:41
+-- comment: Table Daily: Created and Modified dates. Existing rows get the time of the migration. The column default covers rows written by a release that does not set them.
+ALTER TABLE db_perf_table_daily ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE db_perf_table_daily ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+
+-- changeset qbit-db-performance:42
+-- comment: Attribution: Created and Modified dates. Existing rows get the time of the migration. The column default covers rows written by a release that does not set them.
+ALTER TABLE db_perf_attribution ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE db_perf_attribution ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+
+-- changeset qbit-db-performance:43
+-- comment: Attribution Daily: Created and Modified dates. Existing rows get the time of the migration. The column default covers rows written by a release that does not set them.
+ALTER TABLE db_perf_attribution_daily ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE db_perf_attribution_daily ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+
+-- changeset qbit-db-performance:44
+-- comment: Repeated Statements: Created and Modified dates. Existing rows get the time of the migration. The column default covers rows written by a release that does not set them.
+ALTER TABLE db_perf_repeat_pattern ADD COLUMN IF NOT EXISTS create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE db_perf_repeat_pattern ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+
+-- changeset qbit-db-performance:45
+-- comment: Snapshots: Modified date. Existing rows copy the capture time.
+ALTER TABLE db_perf_snapshot ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+UPDATE db_perf_snapshot SET create_date = captured_at WHERE create_date IS NULL;
+UPDATE db_perf_snapshot SET modify_date = create_date WHERE create_date IS NOT NULL;
+
+-- changeset qbit-db-performance:46
+-- comment: Queries: fill Created and Modified dates left empty by earlier releases.
+UPDATE db_perf_statement SET create_date = COALESCE(first_seen_at, CURRENT_TIMESTAMP) WHERE create_date IS NULL;
+UPDATE db_perf_statement SET modify_date = create_date WHERE modify_date IS NULL;
+
+-- changeset qbit-db-performance:47
+-- comment: Findings: fill Created and Modified dates left empty by earlier releases.
+UPDATE db_perf_finding SET create_date = COALESCE(first_seen_at, CURRENT_TIMESTAMP) WHERE create_date IS NULL;
+UPDATE db_perf_finding SET modify_date = create_date WHERE modify_date IS NULL;
+
+-- changeset qbit-db-performance:48
+-- comment: Settings: fill Created and Modified dates left empty by earlier releases.
+UPDATE db_perf_settings SET create_date = CURRENT_TIMESTAMP WHERE create_date IS NULL;
+UPDATE db_perf_settings SET modify_date = create_date WHERE modify_date IS NULL;
+
+-- changeset qbit-db-performance:49
+-- comment: Suggestion Rules: fill Created and Modified dates left empty by earlier releases.
+UPDATE db_perf_rule SET create_date = CURRENT_TIMESTAMP WHERE create_date IS NULL;
+UPDATE db_perf_rule SET modify_date = create_date WHERE modify_date IS NULL;
+
+-- changeset qbit-db-performance:50
+-- comment: Tables: fill Created and Modified dates left empty by earlier releases.
+UPDATE db_perf_table_stat SET create_date = CURRENT_TIMESTAMP WHERE create_date IS NULL;
+UPDATE db_perf_table_stat SET modify_date = create_date WHERE modify_date IS NULL;
+
+-- changeset qbit-db-performance:51
+-- comment: Indexes: fill Created and Modified dates left empty by earlier releases.
+UPDATE db_perf_index_stat SET create_date = CURRENT_TIMESTAMP WHERE create_date IS NULL;
+UPDATE db_perf_index_stat SET modify_date = create_date WHERE modify_date IS NULL;
