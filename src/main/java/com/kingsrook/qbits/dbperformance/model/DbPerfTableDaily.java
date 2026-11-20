@@ -21,10 +21,12 @@
 package com.kingsrook.qbits.dbperformance.model;
 
 
+import java.time.Instant;
 import java.time.LocalDate;
 import com.kingsrook.qqq.backend.core.model.data.QField;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.data.QRecordEntity;
+import com.kingsrook.qqq.backend.core.model.metadata.fields.DynamicDefaultValueBehavior;
 
 
 /*******************************************************************************
@@ -69,6 +71,12 @@ public class DbPerfTableDaily extends QRecordEntity
 
    @QField
    private Long totalBytes;
+
+   @QField(isEditable = false, dynamicDefaultValueBehavior = DynamicDefaultValueBehavior.CREATE_DATE)
+   private Instant createDate;
+
+   @QField(isEditable = false, dynamicDefaultValueBehavior = DynamicDefaultValueBehavior.MODIFY_DATE)
+   private Instant modifyDate;
 
 
    /*******************************************************************************
@@ -420,6 +428,62 @@ public class DbPerfTableDaily extends QRecordEntity
    public DbPerfTableDaily withTotalBytes(Long totalBytes)
    {
       this.totalBytes = totalBytes;
+      return (this);
+   }
+
+
+   /*******************************************************************************
+    ** Getter for createDate.
+    *******************************************************************************/
+   public Instant getCreateDate()
+   {
+      return (this.createDate);
+   }
+
+
+   /*******************************************************************************
+    ** Setter for createDate.
+    *******************************************************************************/
+   public void setCreateDate(Instant createDate)
+   {
+      this.createDate = createDate;
+   }
+
+
+   /*******************************************************************************
+    ** Fluent setter for createDate.
+    *******************************************************************************/
+   public DbPerfTableDaily withCreateDate(Instant createDate)
+   {
+      this.createDate = createDate;
+      return (this);
+   }
+
+
+   /*******************************************************************************
+    ** Getter for modifyDate.
+    *******************************************************************************/
+   public Instant getModifyDate()
+   {
+      return (this.modifyDate);
+   }
+
+
+   /*******************************************************************************
+    ** Setter for modifyDate.
+    *******************************************************************************/
+   public void setModifyDate(Instant modifyDate)
+   {
+      this.modifyDate = modifyDate;
+   }
+
+
+   /*******************************************************************************
+    ** Fluent setter for modifyDate.
+    *******************************************************************************/
+   public DbPerfTableDaily withModifyDate(Instant modifyDate)
+   {
+      this.modifyDate = modifyDate;
       return (this);
    }
 }
