@@ -50,6 +50,9 @@ public enum StoredRule implements DbPerfRule
    OVER_AUDITED, BLOAT, VACUUM_STALE, POOL_SIZING, IDLE_IN_TRANSACTION,
    CACHE_HIT_LOW, TEMP_SPILL, DEADLOCKS;
 
+   /** Most repeated statement shapes an N+1 finding lists as evidence. */
+   private static final int TOP_REPEATED_SHAPES = 5;
+
 
    /*******************************************************************************
     ** Seed identity.
@@ -128,7 +131,7 @@ public enum StoredRule implements DbPerfRule
             String recommendation = "Open the [Query plan action](/record/db_perf_statement/" + row.getValueInteger("id")
                + ") to inspect this query, or [Explain in SQL Workbench](" + ctx.runtime.getConfig().getSqlWorkbenchRunnerPath() + "?sql=" + sql + "). Review scan and join costs before changing indexes.";
             findings.add(draft(ctx, row.getValueString("id"), share / 100, "High query execution cost over 24 hours",
-               evidence("Calls", n(row, "calls24h"), "Mean ms", n(row, "meanMs24h"), "Total ms", n(row, "totalMs24h"), "DB time %", share), recommendation, null, row, "statement", null));
+               evidence("Calls", n(row, "calls24h"), "Mean ms", n(row, "meanMs24h"), "Total ms", n(row, "totalMs24h"), "Share of DB time", NumberText.percent(share)), recommendation, null, row, "statement", null));
          }
       }
       return (findings);
@@ -170,18 +173,18 @@ public enum StoredRule implements DbPerfRule
             }
             if(!columns.isEmpty())
             {
-               String reason = reads + " sequential tuples/day; " + n(table, "seqScanShare") + "% sequential scans";
+               String reason = NumberText.number(reads) + " sequential tuples/day; " + NumberText.percent(n(table, "seqScanShare")) + " sequential scans; candidate columns: " + String.join(", ", columns);
                findings.add(draft(ctx, subject, n(table, "seqScanShare") / 100, reason,
-                  evidence("Sequential scan %", n(table, "seqScanShare"), "Tuples/day", reads, "Candidate columns", String.join(", ", columns)),
+                  evidence("Sequential scans", NumberText.percent(n(table, "seqScanShare")), "Tuples read per day", reads, "Candidate columns", String.join(", ", columns)),
                   "Check Query plan and selectivity for " + String.join(", ", columns) + ". Review the suggested column order and migration before committing it.",
                   MigrationSnippets.create(ctx.now, table, List.copyOf(columns), reason), table, "table", null));
             }
          }
          else if(this == BLOAT && n(table, "deadRatio") >= ctx.threshold(1) && n(table, "nDeadTup") >= ctx.threshold(2))
          {
-            String reason = n(table, "nDeadTup") + " dead tuples (" + n(table, "deadRatio") + "%)";
+            String reason = NumberText.number(n(table, "nDeadTup")) + " dead tuples (" + NumberText.percent(n(table, "deadRatio")) + " of the table)";
             findings.add(draft(ctx, subject, n(table, "deadRatio") / 100, reason,
-               evidence("Dead tuples", n(table, "nDeadTup"), "Live tuples", n(table, "nLiveTup"), "Dead %", n(table, "deadRatio")),
+               evidence("Dead tuples", n(table, "nDeadTup"), "Live tuples", n(table, "nLiveTup"), "Dead share", NumberText.percent(n(table, "deadRatio"))),
                "Review long transactions and autovacuum capacity. Consider a lower per-table vacuum scale factor; the optional rollback resets it to the server default.",
                MigrationSnippets.vacuum(ctx.now, table, reason), table, "table", null));
          }
@@ -216,7 +219,7 @@ public enum StoredRule implements DbPerfRule
                   }
                }
                String contributors = units.entrySet().stream().sorted(Map.Entry.<String, Double>comparingByValue().reversed()).limit(5)
-                  .map(e -> e.getKey() + " (" + e.getValue() + " inserts)").collect(Collectors.joining(", "));
+                  .map(e -> e.getKey() + " (" + NumberText.number(e.getValue()) + " inserts)").collect(Collectors.joining(", "));
                Map<String, Double> sources = new LinkedHashMap<>();
                for(QRecord row : ctx.window("attribution", 1))
                {
@@ -228,7 +231,7 @@ public enum StoredRule implements DbPerfRule
                   }
                }
                String sourceTables = sources.entrySet().stream().sorted(Map.Entry.<String, Double>comparingByValue().reversed()).limit(5)
-                  .map(e -> e.getKey() + " (" + e.getValue() + " writes)").collect(Collectors.joining(", "));
+                  .map(e -> e.getKey() + " (" + NumberText.number(e.getValue()) + " writes)").collect(Collectors.joining(", "));
                findings.add(draft(ctx, subject, Math.min(1, inserts / Math.max(1, ctx.threshold(1) * 10)), "High audit insert volume",
                   evidence("Audit inserts/day", inserts, "Attributed units", contributors.isEmpty() ? "Unavailable" : contributors),
                   "Lower AuditLevel on noisy source tables after reviewing audit requirements. " + (contributors.isEmpty() ? "Source-table attribution is unavailable." : "Largest audit-producing units: " + contributors + ".")
@@ -259,7 +262,7 @@ public enum StoredRule implements DbPerfRule
          String reason = null;
          if(this == UNUSED_INDEX && n(index, "idxScan") == 0 && ctx.statsAgeDays() >= ctx.threshold(1) && n(index, "sizeBytes") / 1048576 >= ctx.threshold(2))
          {
-            reason = "Zero scans over " + ctx.statsAgeDays() + " days; " + n(index, "sizeBytes") / 1048576 + " MB";
+            reason = "Zero scans over " + NumberText.number(ctx.statsAgeDays()) + " days; " + NumberText.megabytes(n(index, "sizeBytes") / 1048576);
          }
          if(this == DUPLICATE_INDEX && plainIndex(index))
          {
@@ -311,26 +314,81 @@ public enum StoredRule implements DbPerfRule
 
 
    /*******************************************************************************
-    ** Aggregate pods/windows before applying the minimum affected-unit threshold.
+    ** One finding per unit of work (kind and name), however many statement shapes
+    ** repeat in it: a scheduled job that repeats forty different lookups is one
+    ** problem, not forty findings. Pods and windows are aggregated per shape before
+    ** the thresholds apply; the unit's finding lists its worst shapes as evidence
+    ** and dedupes on rule + unit.
     *******************************************************************************/
    private List<FindingDraft> repeats(RuleContext ctx) throws Exception
    {
-      Map<String, List<QRecord>> groups = group(ctx.window("repeat_pattern", 1), "unitKind", "unitName", "fingerprint");
       List<FindingDraft> findings = new ArrayList<>();
-      for(var entry : groups.entrySet())
+      for(var unitEntry : group(ctx.window("repeat_pattern", 1), "unitKind", "unitName").entrySet())
       {
-         List<QRecord> rows = entry.getValue();
-         double max = rows.stream().mapToDouble(r -> n(r, "maxRepeats")).max().orElse(0);
-         double units = rows.stream().mapToDouble(r -> n(r, "unitsAffected")).sum();
-         if(max >= ctx.threshold(1) && units >= ctx.threshold(2))
+         List<RepeatedShape> shapes = new ArrayList<>();
+         for(List<QRecord> rows : group(unitEntry.getValue(), "fingerprint").values())
          {
-            QRecord row = rows.getFirst();
-            findings.add(draft(ctx, entry.getKey(), Math.min(1, max / Math.max(1, ctx.threshold(1) * 10)), "Repeated queries in " + row.getValueString("unitKind") + " " + row.getValueString("unitName"),
-               evidence("Max repeats", max, "Units affected", units, "Total repeats", rows.stream().mapToDouble(r -> n(r, "totalRepeats")).sum()),
-               "Batch lookups on " + row.getValueString("tableName") + " in " + row.getValueString("unitName") + " into one query with IN (...), a QQQ QueryJoin, or a record pre-fetch.", null, row, "unit", row.getValueString("unitName")));
+            RepeatedShape shape = new RepeatedShape(rows.getFirst(), rows.stream().mapToDouble(r -> n(r, "maxRepeats")).max().orElse(0),
+               rows.stream().mapToDouble(r -> n(r, "unitsAffected")).sum(), rows.stream().mapToDouble(r -> n(r, "totalRepeats")).sum());
+            if(shape.max() >= ctx.threshold(1) && shape.units() >= ctx.threshold(2))
+            {
+               shapes.add(shape);
+            }
          }
+         if(shapes.isEmpty())
+         {
+            continue;
+         }
+         shapes.sort(Comparator.comparingDouble(RepeatedShape::max).reversed().thenComparing(Comparator.comparingDouble(RepeatedShape::total).reversed())
+            .thenComparing(shape -> String.valueOf(shape.row().getValueString("fingerprint"))));
+
+         QRecord worst = shapes.getFirst().row();
+         String unitKind = worst.getValueString("unitKind");
+         String unitName = worst.getValueString("unitName");
+         double max = shapes.getFirst().max();
+         List<Object> cells = new ArrayList<>(List.of("Repeated statement shapes", shapes.size(), "Max repeats", max,
+            "Units affected", shapes.stream().mapToDouble(RepeatedShape::units).max().orElse(0), "Total repeats", shapes.stream().mapToDouble(RepeatedShape::total).sum()));
+         Set<String> tables = new LinkedHashSet<>();
+         int rank = 0;
+         for(RepeatedShape shape : shapes.stream().limit(TOP_REPEATED_SHAPES).toList())
+         {
+            rank++;
+            String table = shape.row().getValueString("tableName");
+            if(table != null && !table.isBlank())
+            {
+               tables.add(table);
+            }
+            String statement = shape.row().getValueString("sqlText");
+            if(statement == null || statement.isBlank())
+            {
+               String fingerprint = String.valueOf(shape.row().getValueString("fingerprint"));
+               statement = "fingerprint " + fingerprint.substring(0, Math.min(12, fingerprint.length()));
+            }
+            cells.add("Repeated statement #" + rank);
+            cells.add((table == null ? "(unknown table)" : table) + ": up to " + NumberText.number(shape.max()) + " repeats per unit, " + NumberText.number(shape.total())
+               + " in total; " + statement.substring(0, Math.min(160, statement.length())) + (statement.length() > 160 ? "..." : ""));
+         }
+         if(shapes.size() > TOP_REPEATED_SHAPES)
+         {
+            cells.add("Other repeated statement shapes");
+            cells.add(shapes.size() - TOP_REPEATED_SHAPES);
+         }
+         String shapeText = shapes.size() == 1 ? "" : " (" + shapes.size() + " repeated statement shapes)";
+         String onTables = tables.isEmpty() ? "" : " on " + String.join(", ", tables);
+         findings.add(draft(ctx, unitEntry.getKey(), Math.min(1, max / Math.max(1, ctx.threshold(1) * 10)), "Repeated queries in " + unitKind + " " + unitName + shapeText,
+            evidence(cells.toArray()),
+            "Batch the repeated lookups" + onTables + " in " + unitName + " into one query with IN (...), a QQQ QueryJoin, or a record pre-fetch."
+               + (shapes.size() > 1 ? " Start with the statements listed in the evidence, worst first." : ""), null, worst, "unit", unitName));
       }
       return (findings);
+   }
+
+
+   /*******************************************************************************
+    ** One repeated statement shape of a unit, aggregated across pods and windows.
+    *******************************************************************************/
+   private record RepeatedShape(QRecord row, double max, double units, double total)
+   {
    }
 
 
@@ -350,7 +408,7 @@ public enum StoredRule implements DbPerfRule
          if(List.of("SCHEDULED_JOB", "PROCESS").contains(row.getValueString("unitKind")) && total > 0 && share * 100 >= ctx.threshold(1))
          {
             findings.add(draft(ctx, entry.getKey(), share, "Expensive " + row.getValueString("unitKind") + " " + row.getValueString("unitName"),
-               evidence("Total ms", time, "Attributed time %", share * 100), "Review the schedule and batch database operations in " + row.getValueString("unitName") + ".", null, row, "unit", row.getValueString("unitName")));
+               evidence("Total ms", time, "Attributed time", NumberText.percent(share * 100)), "Review the schedule and batch database operations in " + row.getValueString("unitName") + ".", null, row, "unit", row.getValueString("unitName")));
          }
       }
       return (findings);
@@ -395,7 +453,7 @@ public enum StoredRule implements DbPerfRule
          + " across replicas (peak active " + e.getValue().intValue() + ")").collect(Collectors.joining("; "));
       String applications = peaks.entrySet().stream().map(e -> e.getKey() + ": peak " + e.getValue().intValue()).collect(Collectors.joining("; "));
       return (List.of(draft(ctx, "database", Math.max(peak, idle) / 100, "Review connection pool sizes",
-         evidence("Peak used %", peak, "Peak idle %", idle, "Max connections", maxConnections, "Application peaks", applications),
+         evidence("Peak used", NumberText.percent(peak), "Peak idle", NumberText.percent(idle), "Max connections", maxConnections, "Application peaks", applications),
          "Starting pool sizes from observed active demand: " + sizes + ". Validate under representative load and divide combined caps across replicas; reserve capacity for administration and other applications. Observed application peaks: " + applications,
          null, null, "database", null)));
    }
@@ -435,7 +493,7 @@ public enum StoredRule implements DbPerfRule
          var average = snapshots.stream().filter(r -> r.getValue("cacheHitRatio") != null).mapToDouble(r -> n(r, "cacheHitRatio")).average();
          if(average.isPresent() && average.getAsDouble() < ctx.threshold(1))
          {
-            findings.add(draft(ctx, "database", 1 - average.getAsDouble() / 100, "Low average database cache hit ratio", evidence("Average hit %", average.getAsDouble(), "OK snapshots", snapshots.size()),
+            findings.add(draft(ctx, "database", 1 - average.getAsDouble() / 100, "Low average database cache hit ratio", evidence("Average hit ratio", NumberText.percent(average.getAsDouble()), "OK snapshots", snapshots.size()),
                "Review query scans and the working set before increasing database memory.", null, null, "database", null));
          }
       }
@@ -459,13 +517,13 @@ public enum StoredRule implements DbPerfRule
             {
                QRecord statement = statements.get(entry.getValue().getFirst().getValueInteger("statementId"));
                findings.add(draft(ctx, entry.getKey(), mb / Math.max(1, databaseMb), "Query spilled temporary data to disk",
-                  evidence("Query temp MB", mb, "Database temp MB", databaseMb), "Inspect sorts and hash joins in Query plan. Tune the query and review work_mem per operation, accounting for concurrent queries.", null, statement, "statement", null));
+                  evidence("Query temp", NumberText.megabytes(mb), "Database temp", NumberText.megabytes(databaseMb)), "Inspect sorts and hash joins in Query plan. Tune the query and review work_mem per operation, accounting for concurrent queries.", null, statement, "statement", null));
             }
          }
          if(databaseMb >= ctx.threshold(1))
          {
             findings.add(draft(ctx, "database", Math.min(1, databaseMb / Math.max(1, ctx.threshold(1) * 10)), "Database temporary disk spill",
-               evidence("Database temp MB in 24h", databaseMb), "Review spilling queries, including those outside the stored top-N. Size work_mem with concurrency in mind.", null, null, "database", null));
+               evidence("Database temp in 24h", NumberText.megabytes(databaseMb)), "Review spilling queries, including those outside the stored top-N. Size work_mem with concurrency in mind.", null, null, "database", null));
          }
       }
       return (findings);
@@ -513,7 +571,7 @@ public enum StoredRule implements DbPerfRule
       StringBuilder text = new StringBuilder("| Measurement | Value |\n| --- | --- |\n");
       for(int i = 0; i < cells.length; i += 2)
       {
-         text.append("| ").append(cells[i]).append(" | ").append(String.valueOf(cells[i + 1]).replace("|", "\\|").replace("\n", " ")).append(" |\n");
+         text.append("| ").append(cells[i]).append(" | ").append(NumberText.text(cells[i + 1]).replace("|", "\\|").replace("\n", " ")).append(" |\n");
       }
       return (text.toString());
    }

@@ -156,7 +156,7 @@ automatically unless a person IGNORED it; an IGNORED finding stays ignored.
 | `MISSING_INDEX` | tables with heavy sequential scans and statements filtering on unindexed columns | seq vs idx scans, tuples read, statement predicates | **ready-to-commit Liquibase changeset** (`CREATE INDEX CONCURRENTLY IF NOT EXISTS ...`, `runInTransaction:false`) |
 | `UNUSED_INDEX` | non-unique, non-primary indexes with zero scans since stats reset (minimum age) | size, write cost | Liquibase `DROP INDEX CONCURRENTLY IF EXISTS` snippet |
 | `DUPLICATE_INDEX` | identical or prefix-redundant indexes on the same table | both definitions, sizes | drop snippet for the redundant one |
-| `N_PLUS_ONE` | repeated statement shapes in one unit of work | unit, statement, max/total repeats | batch the lookups (one query with `IN`) |
+| `N_PLUS_ONE` | repeated statement shapes in one unit of work; one finding per unit, however many shapes repeat | unit, worst repeated statements, max/total repeats | batch the lookups (one query with `IN`) |
 | `HOT_JOB` | scheduled jobs and processes with the most database time | attribution totals | review schedule or batching |
 | `OVER_AUDITED` | QQQ audit tables with high write volume relative to their source tables | inserts per day, size | lower audit level on noisy tables |
 | `BLOAT` | tables with high dead-tuple ratio | n_dead/n_live, size | autovacuum settings per table |
