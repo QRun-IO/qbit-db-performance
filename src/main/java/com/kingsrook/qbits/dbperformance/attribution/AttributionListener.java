@@ -26,10 +26,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.Stack;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.regex.Pattern;
 import com.kingsrook.qbits.dbperformance.DbPerfQBitConfig;
 import com.kingsrook.qbits.dbperformance.DbPerfRuntime;
 import com.kingsrook.qbits.dbperformance.normalize.SqlNormalizer;
@@ -37,6 +39,9 @@ import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.instrumentation.StatementExecution;
 import com.kingsrook.qqq.backend.core.instrumentation.StatementExecutionListener;
 import com.kingsrook.qqq.backend.core.instrumentation.UnitOfWork;
+import com.kingsrook.qqq.backend.core.model.actions.AbstractActionInput;
+import com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepInput;
+import com.kingsrook.qqq.backend.core.model.actions.processes.RunProcessInput;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 
 
@@ -48,6 +53,7 @@ public class AttributionListener implements StatementExecutionListener
 {
    private static final String OTHER = "(other)";
    private static final Key OVERFLOW = new Key("OTHER", OTHER, OTHER, OTHER, "OTHER", SqlNormalizer.fingerprint(OTHER), -1);
+   private static final Pattern THREAD_NUMBERS = Pattern.compile("[0-9]+");
    private static final ThreadLocal<Boolean> SUPPRESSED = ThreadLocal.withInitial(() -> false);
    private final DbPerfRuntime runtime;
    private final ConcurrentHashMap<String, Shape> shapes = new ConcurrentHashMap<>();
@@ -97,7 +103,7 @@ public class AttributionListener implements StatementExecutionListener
          return;
       }
       Shape shape = shape(execution.sql());
-      Key key = new Key(unit == null ? "OTHER" : unit.getKind().name(), unit == null ? name(execution.processName()) : "",
+      Key key = new Key(unit == null ? "OTHER" : unit.getKind().name(), unit == null ? fallbackName(execution) : "",
          execution.processName(), execution.tableName(), execution.operation() == null ? "OTHER" : execution.operation().name(), shape.fingerprint(), buffer == null ? copy.sampleRate() : buffer.settings.sampleRate());
       if(buffer == null)
       {
@@ -229,6 +235,73 @@ public class AttributionListener implements StatementExecutionListener
       hash = (hash ^ (hash >>> 27)) * 0x94d049bb133111ebL;
       hash ^= hash >>> 31;
       return ((hash >>> 11) * 0x1.0p-53 < rate);
+   }
+
+
+   /*******************************************************************************
+    ** Name work that runs outside any unit of work (alert, health and ESB workers,
+    ** durable job chunks, executor threads). In order: the process the statement
+    ** reports; the outermost process or step on the action stack; the thread name
+    ** with its numbers collapsed (pool-3-thread-7 becomes thread:pool-#-thread-#);
+    ** a stable "(none)". Bounded cardinality: no ids, no timestamps.
+    *******************************************************************************/
+   static String fallbackName(StatementExecution execution)
+   {
+      String process = execution.processName();
+      if(process != null && !process.isBlank())
+      {
+         return (process);
+      }
+      String action = outermostProcess();
+      if(action != null)
+      {
+         return (action);
+      }
+      return (threadPattern(Thread.currentThread().getName()));
+   }
+
+
+   /*******************************************************************************
+    ** The outermost process (or backend step) running on this thread's action
+    ** stack, as "process:<name>"; null when none is running.
+    *******************************************************************************/
+   private static String outermostProcess()
+   {
+      try
+      {
+         Stack<AbstractActionInput> stack = QContext.getActionStack();
+         if(stack != null)
+         {
+            for(AbstractActionInput input : stack)
+            {
+               String processName = input instanceof RunProcessInput process ? process.getProcessName()
+                  : input instanceof RunBackendStepInput step ? step.getProcessName() : null;
+               if(processName != null && !processName.isBlank())
+               {
+                  return ("process:" + processName);
+               }
+            }
+         }
+      }
+      catch(RuntimeException e)
+      {
+         return (null); // the stack is advisory; attribution must never break a statement
+      }
+      return (null);
+   }
+
+
+   /*******************************************************************************
+    ** Collapse digit runs so that worker pools share one name, as "thread:...".
+    *******************************************************************************/
+   static String threadPattern(String threadName)
+   {
+      if(threadName == null || threadName.isBlank())
+      {
+         return (name(null));
+      }
+      String pattern = THREAD_NUMBERS.matcher(threadName.trim()).replaceAll("#");
+      return ("thread:" + pattern.substring(0, Math.min(100, pattern.length())));
    }
 
 
