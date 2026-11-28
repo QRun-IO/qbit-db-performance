@@ -28,6 +28,7 @@ import com.kingsrook.qbits.dbperformance.analyze.AnalyzeService;
 import com.kingsrook.qbits.dbperformance.analyze.DbPerfRule;
 import com.kingsrook.qbits.dbperformance.analyze.FindingDraft;
 import com.kingsrook.qbits.dbperformance.analyze.FindingService;
+import com.kingsrook.qbits.dbperformance.analyze.NumberText;
 import com.kingsrook.qbits.dbperformance.analyze.RuleContext;
 import com.kingsrook.qbits.dbperformance.analyze.StoredRule;
 import com.kingsrook.qbits.dbperformance.collect.DbPerfStore;
@@ -208,6 +209,87 @@ class StoredRuleTest
       });
       assertThat(new FindingService(f.runtime).apply(f.backend, "HOT_JOB", drafts).created()).isPositive();
       assertThat(StoredRule.POOL_SIZING.evaluate(f.context(StoredRule.POOL_SIZING)).getFirst().recommendation()).contains("orders-app: combined pool cap 36");
+   }
+
+
+   /*******************************************************************************
+    ** Forty repeated statement shapes in one scheduled job are one finding for that
+    ** unit, deduped on rule + unit and listing only the worst few shapes.
+    *******************************************************************************/
+   @Test
+   void repeatsGroupByUnitNotByStatementShape() throws Exception
+   {
+      B1Fixture f = new B1Fixture();
+      for(int i = 0; i < 7; i++)
+      {
+         repeat("SCHEDULED_JOB", "alertsEscalateAndRemind", "alert_table_" + i, String.valueOf(i).repeat(64), 20 + i, 6L, "select * from alert_table_" + i + " where id = ?");
+      }
+      repeat("SCHEDULED_JOB", "alertsEscalateAndRemind", "quiet_table", "f".repeat(64), 3, 6L, "select 1");
+      repeat("SCHEDULED_JOB", "alertsEvaluateMonitors", "monitor", "e".repeat(64), 12, 5L, null);
+      repeat("SCHEDULED_JOB", "tooFewUnits", "orders", "d".repeat(64), 50, 1L, "select 1");
+
+      List<FindingDraft> drafts = StoredRule.N_PLUS_ONE.evaluate(f.context(StoredRule.N_PLUS_ONE));
+      assertThat(drafts).extracting(FindingDraft::unitName).containsExactlyInAnyOrder("shipOrders", "alertsEscalateAndRemind", "alertsEvaluateMonitors");
+      assertThat(drafts).extracting(FindingDraft::dedupeKey).doesNotHaveDuplicates();
+
+      FindingDraft job = drafts.stream().filter(d -> "alertsEscalateAndRemind".equals(d.unitName())).findFirst().orElseThrow();
+      assertThat(job.summary()).isEqualTo("Repeated queries in SCHEDULED_JOB alertsEscalateAndRemind (7 repeated statement shapes)");
+      assertThat(job.dedupeKey()).startsWith("N_PLUS_ONE:").doesNotContain("0".repeat(64));
+      assertThat(job.evidence()).contains("| Repeated statement shapes | 7 |", "| Max repeats | 26 |", "| Units affected | 6 |", "| Total repeats | 966 |", "| Other repeated statement shapes | 2 |");
+      assertThat(job.evidence()).contains("| Repeated statement #1 | alert_table_6: up to 26 repeats per unit", "select * from alert_table_6 where id = ?", "| Repeated statement #5 | alert_table_2:")
+         .doesNotContain("Repeated statement #6", "alert_table_1:", "quiet_table");
+      assertThat(job.recommendation()).contains("alert_table_6", "worst first");
+
+      FindingDraft single = drafts.stream().filter(d -> "alertsEvaluateMonitors".equals(d.unitName())).findFirst().orElseThrow();
+      assertThat(single.summary()).isEqualTo("Repeated queries in SCHEDULED_JOB alertsEvaluateMonitors");
+      assertThat(single.evidence()).contains("| Repeated statement #1 | monitor: up to 12 repeats per unit, 60 in total; fingerprint eeeeeeeeeeee |");
+
+      FindingService service = new FindingService(f.runtime, B1Fixture.CLOCK);
+      assertThat(service.apply(f.backend, "N_PLUS_ONE", drafts).created()).isEqualTo(3);
+      assertThat(service.apply(f.backend, "N_PLUS_ONE", StoredRule.N_PLUS_ONE.evaluate(f.context(StoredRule.N_PLUS_ONE))).updated()).isEqualTo(3);
+      assertThat(RuleContext.read("db_perf_finding", new QQueryFilter())).hasSize(3);
+   }
+
+
+   /*******************************************************************************
+    ** Counts and percentages read as people write them, never as 1.77403392E7.
+    *******************************************************************************/
+   @Test
+   void summariesAreHumanReadable() throws Exception
+   {
+      B1Fixture f = new B1Fixture();
+      DbPerfStore.update("db_perf_table_snapshot", List.of(new QRecord().withValue("id", RuleContext.read("db_perf_table_snapshot", new QQueryFilter()).getFirst().getValueInteger("id"))
+         .withValue("seqTupRead", 17_740_339L).withValue("nTupIns", 1_234_567L)));
+      DbPerfStore.update("db_perf_table_stat", List.of(new QRecord().withValue("id", f.table.getValueInteger("id")).withValue("seqScanShare", 100).withValue("nDeadTup", 1_234_567L).withValue("deadRatio", new BigDecimal("30.25"))));
+
+      FindingDraft missing = StoredRule.MISSING_INDEX.evaluate(f.context(StoredRule.MISSING_INDEX)).getFirst();
+      String perDay = NumberText.number(f.context(StoredRule.MISSING_INDEX).perDay(f.table, "seqTupRead"));
+      assertThat(perDay).matches("[0-9,.]+[KMB]?").isNotEqualTo("0");
+      assertThat(missing.summary()).isEqualTo(perDay + " sequential tuples/day; 100.0% sequential scans; candidate columns: status");
+      assertThat(missing.evidence()).contains("| Sequential scans | 100.0% |", "| Tuples read per day | " + perDay + " |", "| Candidate columns | status |");
+
+      FindingDraft bloat = StoredRule.BLOAT.evaluate(f.context(StoredRule.BLOAT)).getFirst();
+      assertThat(bloat.summary()).isEqualTo("1.2M dead tuples (30.3% of the table)");
+      assertThat(bloat.evidence()).contains("| Dead tuples | 1.2M |", "| Dead share | 30.3% |");
+
+      for(StoredRule rule : StoredRule.values())
+      {
+         for(FindingDraft draft : rule.evaluate(f.context(rule)))
+         {
+            assertThat(draft.summary() + " " + draft.evidence() + " " + draft.recommendation()).as(rule.code()).doesNotContainPattern("[0-9][Ee][+-]?[0-9]");
+         }
+      }
+   }
+
+
+   /*******************************************************************************
+    ** One repeat_pattern row for a unit and statement shape.
+    *******************************************************************************/
+   private static void repeat(String kind, String unit, String table, String fingerprint, int max, long units, String sql) throws Exception
+   {
+      B1Fixture.insert("repeat_pattern", new QRecord().withValue("windowStart", B1Fixture.NOW.minusSeconds(60)).withValue("windowEnd", B1Fixture.NOW)
+         .withValue("unitKind", kind).withValue("unitName", unit).withValue("tableName", table).withValue("fingerprint", fingerprint).withValue("sqlText", sql)
+         .withValue("maxRepeats", max).withValue("unitsAffected", units).withValue("totalRepeats", max * units));
    }
 
 

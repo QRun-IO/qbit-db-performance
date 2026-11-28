@@ -48,6 +48,7 @@ import com.kingsrook.qqq.backend.core.instrumentation.StatementOperation;
 import com.kingsrook.qqq.backend.core.instrumentation.UnitOfWork;
 import com.kingsrook.qqq.backend.core.instrumentation.UnitOfWorkKind;
 import com.kingsrook.qqq.backend.core.instrumentation.UnitsOfWork;
+import com.kingsrook.qqq.backend.core.model.actions.processes.RunProcessInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
@@ -135,7 +136,7 @@ class AttributionTest
       flusher.flushNow();
       List<QRecord> rows = rows("db_perf_attribution");
       assertThat(rows).hasSize(3);
-      assertThat(rows).extracting(row -> row.getValueString("unitName")).containsExactlyInAnyOrder("job", "GET /things/{id}", "(none)");
+      assertThat(rows).extracting(row -> row.getValueString("unitName")).containsExactlyInAnyOrder("job", "GET /things/{id}", mainThreadUnit());
       QRecord job = named(rows, "job");
       assertThat(job.getValueString("unitKind")).isEqualTo("SCHEDULED_JOB");
       assertThat(job.getValueLong("units")).isEqualTo(1);
@@ -144,7 +145,7 @@ class AttributionTest
       assertThat(job.getValueString("operation")).isEqualTo("QUERY");
       assertThat(job.getValueString("tableName")).isEqualTo("business");
       assertThat(job.getValueString("fingerprint")).isEqualTo(SqlNormalizer.fingerprint(job.getValueString("sqlText")));
-      assertThat(named(rows, "(none)").getValueString("unitKind")).isEqualTo("OTHER");
+      assertThat(named(rows, mainThreadUnit()).getValueString("unitKind")).isEqualTo("OTHER");
    }
 
 
@@ -283,7 +284,7 @@ class AttributionTest
       listener.onStatement(new StatementExecution(runtime.getConfig().getBackendName(), null, null, null, 10, null, true, null, "process"));
       flusher.flushNow();
       List<QRecord> rows = rows("db_perf_attribution");
-      QRecord row = named(rows, "(none)");
+      QRecord row = named(rows, mainThreadUnit());
       assertThat(row.getValueBigDecimal("totalMs")).isEqualByComparingTo("7");
       assertThat(row.getValueBigDecimal("maxMs")).isEqualByComparingTo("5");
       assertThat(row.getValueLong("errors")).isEqualTo(1);
@@ -293,6 +294,56 @@ class AttributionTest
       synthetic("select " + "identifier".repeat(600) + " from business", 1, true, null);
       flusher.flushNow();
       assertThat(rows("db_perf_attribution")).anySatisfy(value -> assertThat(value.getValueString("sqlText")).hasSize(4000));
+   }
+
+
+   /*******************************************************************************
+    ** Statements without a unit of work are named, in order, by their reported
+    ** process, the outermost process on the action stack, then the thread-name
+    ** pattern, so that background work is not one anonymous (none) bucket.
+    *******************************************************************************/
+   @Test
+   void fallbackNamesStatementsWithoutAUnitOfWork() throws Exception
+   {
+      synthetic("select ?", 1, true, null);
+      listener.onStatement(new StatementExecution(runtime.getConfig().getBackendName(), "business", StatementOperation.QUERY, "select ?", 1, 1, true, null, "reportedProcess"));
+      QContext.pushAction(new RunProcessInput().withProcessName("stackProcess"));
+      QContext.pushAction(new QueryInput("business"));
+      try
+      {
+         synthetic("select ?", 1, true, null);
+      }
+      finally
+      {
+         QContext.popAction();
+         QContext.popAction();
+      }
+      for(String threadName : List.of("alerts-worker-3", "alerts-worker-17"))
+      {
+         Thread thread = new Thread(() -> synthetic("select ?", 1, true, null), threadName);
+         thread.start();
+         thread.join();
+      }
+      flusher.flushNow();
+      List<QRecord> rows = rows("db_perf_attribution");
+      assertThat(rows).extracting(row -> row.getValueString("unitName"))
+         .containsExactlyInAnyOrder(mainThreadUnit(), "reportedProcess", "process:stackProcess", "thread:alerts-worker-#");
+      assertThat(named(rows, "thread:alerts-worker-#").getValueLong("statements")).isEqualTo(2);
+      assertThat(rows).allSatisfy(row -> assertThat(row.getValueString("unitKind")).isEqualTo("OTHER"));
+   }
+
+
+   /*******************************************************************************
+    ** Thread names collapse numbers, stay bounded and never come out empty.
+    *******************************************************************************/
+   @Test
+   void threadPatterns()
+   {
+      assertThat(AttributionListener.threadPattern("pool-3-thread-7")).isEqualTo("thread:pool-#-thread-#");
+      assertThat(AttributionListener.threadPattern("  worker-2024  ")).isEqualTo("thread:worker-#");
+      assertThat(AttributionListener.threadPattern("x".repeat(500))).hasSize("thread:".length() + 100);
+      assertThat(AttributionListener.threadPattern(null)).isEqualTo("(none)");
+      assertThat(AttributionListener.threadPattern(" ")).isEqualTo("(none)");
    }
 
 
@@ -586,6 +637,15 @@ class AttributionTest
       assertThat(StatementExecutionListeners.isActive()).isFalse();
    }
 
+
+
+   /*******************************************************************************
+    ** The fallback unit name of statements issued from this (test) thread.
+    *******************************************************************************/
+   private static String mainThreadUnit()
+   {
+      return (AttributionListener.threadPattern(Thread.currentThread().getName()));
+   }
 
 
    /*******************************************************************************

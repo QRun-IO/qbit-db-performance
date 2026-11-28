@@ -25,7 +25,10 @@ still refreshes settings so administrators can re-enable it.
 Units are sampled once and buffered until completion, allowing HTTP route names
 to be finalized. A completed unit belongs to the window in which it ends; an
 abandoned unit is merged when that worker sees a different unit. No-unit work is
-sampled per statement and counted as one unit per statement. Sampling transitions
+sampled per statement and counted as one unit per statement. It is named by the
+process the statement reports, else the outermost process or backend step on the
+action stack (`process:<name>`), else the thread name with digit runs collapsed
+(`thread:pool-#-thread-#`), else `(none)`; its kind is `OTHER`. Sampling transitions
 retain separate aggregates for each effective rate. Values are observed counts,
 not extrapolated estimates. Daily rollups sum those counts across windows and
 pods and take the maximum duration.
