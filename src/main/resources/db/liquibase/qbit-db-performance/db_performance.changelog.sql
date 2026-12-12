@@ -700,3 +700,11 @@ UPDATE db_perf_table_stat SET modify_date = create_date WHERE modify_date IS NUL
 -- comment: Indexes: fill Created and Modified dates left empty by earlier releases.
 UPDATE db_perf_index_stat SET create_date = CURRENT_TIMESTAMP WHERE create_date IS NULL;
 UPDATE db_perf_index_stat SET modify_date = create_date WHERE modify_date IS NULL;
+
+-- changeset qbit-db-performance:52
+-- comment: Performance indexes for window_end filters and keyset-paginated retention/rollup scans (pre-create CONCURRENTLY on large existing PostgreSQL tables before upgrading).
+CREATE INDEX IF NOT EXISTS ix_db_perf_attribution_window_end ON db_perf_attribution (window_end);
+CREATE INDEX IF NOT EXISTS ix_db_perf_attribution_window_start_id ON db_perf_attribution (window_start, id);
+CREATE INDEX IF NOT EXISTS ix_db_perf_repeat_pattern_window_end ON db_perf_repeat_pattern (window_end);
+CREATE INDEX IF NOT EXISTS ix_db_perf_query_snapshot_captured_id ON db_perf_query_snapshot (captured_at, id);
+CREATE INDEX IF NOT EXISTS ix_db_perf_statement_backend_id ON db_perf_statement (backend_name, id);

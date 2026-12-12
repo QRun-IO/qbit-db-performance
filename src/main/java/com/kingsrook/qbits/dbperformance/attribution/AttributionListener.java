@@ -292,7 +292,8 @@ public class AttributionListener implements StatementExecutionListener
 
 
    /*******************************************************************************
-    ** Collapse digit runs so that worker pools share one name, as "thread:...".
+    ** Collapse digit runs and ephemeral Kubernetes pod/worker suffixes so that
+    ** worker pools share one bounded attribution name, as "thread:...".
     *******************************************************************************/
    static String threadPattern(String threadName)
    {
@@ -300,17 +301,64 @@ public class AttributionListener implements StatementExecutionListener
       {
          return (name(null));
       }
-      String pattern = THREAD_NUMBERS.matcher(threadName.trim()).replaceAll("#");
+      String trimmed = threadName.trim();
+      String normalized = normalizeThreadPrefix(trimmed);
+      if(normalized != null)
+      {
+         return ("thread:" + normalized);
+      }
+      String pattern = THREAD_NUMBERS.matcher(trimmed).replaceAll("#");
       return ("thread:" + pattern.substring(0, Math.min(100, pattern.length())));
    }
 
 
+
    /*******************************************************************************
-    ** Use a stable label for units without a name.
+    ** Collapse known framework thread prefixes that embed pod hashes or worker
+    ** indices (e.g. qqq-jobs-sched-<pod>_Worker-3 -> qqq-jobs-sched).
     *******************************************************************************/
-   private static String name(String value)
+   private static String normalizeThreadPrefix(String value)
    {
-      return (value == null || value.isBlank() ? "(none)" : value);
+      if(value.startsWith("qqq-jobs-sched-"))
+      {
+         return ("qqq-jobs-sched");
+      }
+      if(value.startsWith("qqq-jobs-effects-"))
+      {
+         return ("qqq-jobs-effects");
+      }
+      if(value.startsWith("health-tick-"))
+      {
+         return ("health-tick");
+      }
+      if(value.startsWith("health-check-"))
+      {
+         return ("health-check");
+      }
+      return (null);
+   }
+
+
+
+   /*******************************************************************************
+    ** Use a stable label for units without a name and collapse ephemeral pod or
+    ** worker suffixes on thread-attributed unit names.
+    *******************************************************************************/
+   static String name(String value)
+   {
+      if(value == null || value.isBlank())
+      {
+         return ("(none)");
+      }
+      if(value.startsWith("thread:"))
+      {
+         String normalized = normalizeThreadPrefix(value.substring("thread:".length()));
+         if(normalized != null)
+         {
+            return ("thread:" + normalized);
+         }
+      }
+      return (value);
    }
 
 

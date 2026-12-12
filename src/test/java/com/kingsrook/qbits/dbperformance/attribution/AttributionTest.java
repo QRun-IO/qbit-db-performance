@@ -150,6 +150,49 @@ class AttributionTest
 
 
    /*******************************************************************************
+    ** Ephemeral pod and worker-index suffixes collapse across all four framework
+    ** thread families, while already-normalized, unmatched, null, and blank
+    ** values are preserved cleanly.
+    *******************************************************************************/
+   @Test
+   void normalizesPodAndWorkerThreadNames() throws Exception
+   {
+      assertThat(AttributionListener.threadPattern("qqq-jobs-sched-website-backend-worker-78db96d84b-2p746_Worker-3"))
+         .isEqualTo("thread:qqq-jobs-sched");
+      assertThat(AttributionListener.threadPattern("qqq-jobs-effects-website-backend-worker-99aa11bb2c-xyz99-4"))
+         .isEqualTo("thread:qqq-jobs-effects");
+      assertThat(AttributionListener.threadPattern("health-tick-7")).isEqualTo("thread:health-tick");
+      assertThat(AttributionListener.threadPattern("health-check-12")).isEqualTo("thread:health-check");
+      assertThat(AttributionListener.threadPattern("qqq-jobs-sched")).isEqualTo("thread:qqq-jobs-sched");
+      assertThat(AttributionListener.threadPattern("pool-3-thread-7")).isEqualTo("thread:pool-#-thread-#");
+      assertThat(AttributionListener.threadPattern(null)).isEqualTo("(none)");
+      assertThat(AttributionListener.threadPattern("   ")).isEqualTo("(none)");
+
+      assertThat(AttributionListener.name("thread:qqq-jobs-sched-pod-abc_Worker-1")).isEqualTo("thread:qqq-jobs-sched");
+      assertThat(AttributionListener.name("thread:qqq-jobs-effects-pod-abc-2")).isEqualTo("thread:qqq-jobs-effects");
+      assertThat(AttributionListener.name("thread:health-tick-1")).isEqualTo("thread:health-tick");
+      assertThat(AttributionListener.name("thread:health-check-9")).isEqualTo("thread:health-check");
+      assertThat(AttributionListener.name("thread:qqq-jobs-sched")).isEqualTo("thread:qqq-jobs-sched");
+      assertThat(AttributionListener.name("GET /admin/items")).isEqualTo("GET /admin/items");
+      assertThat(AttributionListener.name(null)).isEqualTo("(none)");
+      assertThat(AttributionListener.name("  ")).isEqualTo("(none)");
+
+      try(var scope = UnitsOfWork.begin(UnitOfWorkKind.OTHER, "thread:qqq-jobs-sched-website-backend-worker-78db96d84b-2p746_Worker-3"))
+      {
+         query(1);
+      }
+      try(var scope = UnitsOfWork.begin(UnitOfWorkKind.OTHER, "thread:qqq-jobs-sched-website-backend-worker-99aa11bb2c-xyz99_Worker-9"))
+      {
+         query(1);
+      }
+      flusher.flushNow();
+      List<QRecord> rows = rows("db_perf_attribution");
+      assertThat(rows).extracting(row -> row.getValueString("unitName")).containsExactly("thread:qqq-jobs-sched");
+      assertThat(named(rows, "thread:qqq-jobs-sched").getValueLong("units")).isEqualTo(2);
+   }
+
+
+   /*******************************************************************************
     ** The threshold applies to each unit, and each window uses one batch/table.
     *******************************************************************************/
    @Test
