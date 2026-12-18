@@ -1,10 +1,12 @@
 # QBit DB Performance
 
+> Local QQQ 4.3 candidate `0.1.0-RC.11` uses Java 21, QBit parent `3.0.0-RC.1` and QQQ `4.3.0-RC.1`. Stage these artifacts locally before building. The pinned Gitea workflow runs verification with publication disabled.
+
 Database performance for QQQ apps: PostgreSQL and H2 statement deltas, table and index statistics, live sessions and blocking, connection capacity, audited query plans, and typed home dashboards in standard secured QQQ tables. Approved design: [docs/SPEC.md](docs/SPEC.md). This branch implements collection and the presentation/plan-viewer phase; attribution listeners, findings evaluation, alerts and health are developed in a separate phase. No release has been published yet.
 
 ## Requirements
 
-- Java 21 and QQQ **4.1.0-RC.13+** (the statement execution listener SPI used for QQQ attribution).
+- Java 21 and QQQ **4.3.0-RC.1** (the statement execution listener SPI used for QQQ attribution).
 - PostgreSQL **13+**; **16+** for parameterized generic plans, with the pgJDBC driver (built against 42.7.14).
 - `pg_stat_statements` preloaded, created in the monitored database, and readable by the application role.
 - `pg_read_all_stats` granted to that role for complete statistics and other sessions' visibility.
@@ -19,7 +21,7 @@ Add the dependency when the first release is available (use your locally install
 <dependency>
    <groupId>com.kingsrook.qbits</groupId>
    <artifactId>qbit-db-performance</artifactId>
-   <version>0.1.0-SNAPSHOT</version>
+   <version>0.1.0-RC.11</version>
 </dependency>
 ```
 
@@ -79,7 +81,7 @@ All table names and SQL names are identical; all data is visible through standar
 | `db_perf_finding` | Ranked suggestions and evidence | Open retained; stale closed after 365 days |
 | `db_perf_explain` | Every plan request and eligible saved plans | 30 days |
 
-The home page stacks Setup, Database time, Top queries, Findings, Live activity, Connections, QQQ attribution and Tables at full width. Tables paginate; widgets refresh every 30–60 seconds. Statement records include Query Plans and snapshot/daily/finding child lists. Attribution and findings panels remain guided empty states until their producing runtime is installed and has collected data.
+The home page stacks Setup, Database time, Top queries, Findings, Live activity, Connections, QQQ attribution and Tables at full width. Tables paginate; widgets refresh every 30â€“60 seconds. Statement records include Query Plans and snapshot/daily/finding child lists. Attribution and findings panels remain guided empty states until their producing runtime is installed and has collected data.
 
 Snapshot totals include all observed statement deltas. Only the top configured details are retained, so statement totals and rollups can undercount queries outside that selection. The database-time share denominator includes all observed statement deltas. Reset counters start new baselines rather than creating spikes.
 
@@ -153,3 +155,12 @@ On Windows use `./mvnw.cmd -o verify`. Always use the wrapper; Maven 3.10 cannot
 ## License
 
 [Apache License 2.0](LICENSE).
+
+## Build, install and use the QQQ 4.3 candidate
+
+Use Java 21. Make sure Maven can resolve QQQ 4.3.0-RC.1, qbit-build-parent 3.0.0-RC.1 and any required sibling QBits.
+Run `bash ./mvnw -B install` from the repository root to test and install the candidate locally.
+Add `com.kingsrook.qbits:qbit-db-performance:0.1.0-RC.11` to a test application. The entry point is `com.kingsrook.qbits.dbperformance.DbPerfQBitProducer`.
+
+The release target is the Product tier of KofTwentyTwo standards 1.2.1. Certification is pending.
+See [contribution guidelines](CONTRIBUTING.md) and [security reporting and support](SECURITY.md).

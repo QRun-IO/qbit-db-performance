@@ -2,6 +2,10 @@
 
 All notable changes are documented here. This project follows Keep a Changelog and semantic versioning.
 
+## [0.1.0-RC.11] - Local candidate
+
+Use QQQ 4.3 and the parent test runner. Resolve the Mockito agent through Maven so tests also work with a secondary dependency cache. Include the PostgreSQL integration suite in verification.
+
 ## [Unreleased]
 
 ### Added
