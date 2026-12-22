@@ -101,10 +101,15 @@ class DbPerfTableStandardTest
          {
             for(String column : List.of("create_date", "modify_date"))
             {
-               try(ResultSet rows = statement.executeQuery("SELECT count(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE LOWER(TABLE_NAME) = '" + table + "' AND LOWER(COLUMN_NAME) = '" + column + "'"))
+               try(java.sql.PreparedStatement ps = connection.prepareStatement("SELECT count(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE LOWER(TABLE_NAME) = ? AND LOWER(COLUMN_NAME) = ?"))
                {
-                  rows.next();
-                  assertThat(rows.getInt(1)).as(table + "." + column).isEqualTo(1);
+                  ps.setString(1, table);
+                  ps.setString(2, column);
+                  try(ResultSet rows = ps.executeQuery())
+                  {
+                     rows.next();
+                     assertThat(rows.getInt(1)).as(table + "." + column).isEqualTo(1);
+                  }
                }
             }
          }

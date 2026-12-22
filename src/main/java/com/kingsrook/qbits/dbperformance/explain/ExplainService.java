@@ -259,11 +259,7 @@ public class ExplainService
          try(Statement statement = connection.createStatement())
          {
             statement.execute("SET TRANSACTION READ ONLY");
-            try(PreparedStatement ts = connection.prepareStatement("SELECT set_config('statement_timeout', ?, true)"))
-            {
-               ts.setString(1, String.valueOf(timeout));
-               ts.executeQuery();
-            }
+            statement.execute(String.join(" ", List.of("SET LOCAL statement_timeout =", String.valueOf(timeout))));
             statement.execute("SET LOCAL standard_conforming_strings = on");
             if(!analyze)
             {

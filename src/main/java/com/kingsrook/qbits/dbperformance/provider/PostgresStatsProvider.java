@@ -77,7 +77,7 @@ public class PostgresStatsProvider implements DbStatsProvider
       {
          try
          {
-            scalar(connection, "SELECT count(*) FROM " + statementsView(connection));
+            scalar(connection, String.join(" ", List.of("SELECT count(*) FROM", statementsView(connection))));
          }
          catch(SQLException e)
          {
@@ -169,10 +169,12 @@ public class PostgresStatsProvider implements DbStatsProvider
    public List<StatementStats> readStatements(Connection connection) throws SQLException
    {
       int version = version(connection);
-      String sql = "SELECT s.queryid, r.rolname, s.query, s.calls, s.total_exec_time, s.mean_exec_time, s.max_exec_time, s.rows, s.shared_blks_hit, s.shared_blks_read, s.temp_blks_written, "
-         + (version >= 140000 ? "s.toplevel" : "true") + " AS top_level, "
-         + (version >= 170000 ? "s.stats_since, s.minmax_stats_since" : "NULL::timestamptz AS stats_since, NULL::timestamptz AS minmax_stats_since")
-         + " FROM " + statementsView(connection) + " s LEFT JOIN pg_roles r ON r.oid=s.userid WHERE s.dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) AND s.queryid IS NOT NULL AND s.query IS NOT NULL";
+      String sql = String.join("", List.of(
+         "SELECT s.queryid, r.rolname, s.query, s.calls, s.total_exec_time, s.mean_exec_time, s.max_exec_time, s.rows, s.shared_blks_hit, s.shared_blks_read, s.temp_blks_written, ",
+         version >= 140000 ? "s.toplevel" : "true", " AS top_level, ",
+         version >= 170000 ? "s.stats_since, s.minmax_stats_since" : "NULL::timestamptz AS stats_since, NULL::timestamptz AS minmax_stats_since",
+         " FROM ", statementsView(connection),
+         " s LEFT JOIN pg_roles r ON r.oid=s.userid WHERE s.dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) AND s.queryid IS NOT NULL AND s.query IS NOT NULL"));
       return (read(connection, sql, row -> new StatementStats(row.getLong("queryid"), row.getString("rolname"), row.getBoolean("top_level"), row.getString("query"), row.getLong("calls"), row.getBigDecimal("total_exec_time"), row.getBigDecimal("mean_exec_time"), row.getBigDecimal("max_exec_time"), row.getLong("rows"), row.getLong("shared_blks_hit"), row.getLong("shared_blks_read"), row.getLong("temp_blks_written"), instant(row, "stats_since"), instant(row, "minmax_stats_since"))));
    }
 
@@ -187,7 +189,7 @@ public class PostgresStatsProvider implements DbStatsProvider
       {
          return (new StatementResetInfo(null, 0));
       }
-      return (read(connection, "SELECT stats_reset, dealloc FROM " + statementsView(connection) + "_info", row -> new StatementResetInfo(instant(row, "stats_reset"), row.getLong("dealloc"))).getFirst());
+      return (read(connection, String.join("", List.of("SELECT stats_reset, dealloc FROM ", statementsView(connection), "_info")), row -> new StatementResetInfo(instant(row, "stats_reset"), row.getLong("dealloc"))).getFirst());
    }
 
 

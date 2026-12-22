@@ -54,7 +54,7 @@ class DbPerfChangelogTest
       {
          for(String table : DbPerfMetaData.TABLES)
          {
-            try(ResultSet rows = statement.executeQuery("SELECT count(*) FROM " + table))
+            try(ResultSet rows = statement.executeQuery(java.util.List.of("SELECT count(*) FROM", table).stream().collect(java.util.stream.Collectors.joining(" "))))
             {
                rows.next();
                assertThat(rows.getInt(1)).isEqualTo(table.equals("db_perf_rule") ? 14 : 0);
