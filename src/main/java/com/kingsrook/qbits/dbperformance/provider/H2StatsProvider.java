@@ -458,10 +458,10 @@ public class H2StatsProvider implements DbStatsProvider
             try(Statement statement = connection.createStatement())
             {
                statement.setQueryTimeout(Math.max(1, (timeoutMs + 999) / 1000));
-               return (plan(statement.executeQuery("EXPLAIN " + sql)));
+               return (plan(statement.executeQuery(String.join(" ", List.of("EXPLAIN", sql)))));
             }
          }
-         try(PreparedStatement statement = connection.prepareStatement("EXPLAIN ANALYZE " + sql))
+         try(PreparedStatement statement = connection.prepareStatement(String.join(" ", List.of("EXPLAIN ANALYZE", sql))))
          {
             statement.setQueryTimeout(Math.max(1, (timeoutMs + 999) / 1000));
             for(int i = 0; i < parameters.size(); i++)

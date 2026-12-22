@@ -259,23 +259,29 @@ public class ExplainService
          try(Statement statement = connection.createStatement())
          {
             statement.execute("SET TRANSACTION READ ONLY");
-            statement.execute("SET LOCAL statement_timeout = " + timeout);
+            try(PreparedStatement ts = connection.prepareStatement("SELECT set_config('statement_timeout', ?, true)"))
+            {
+               ts.setString(1, String.valueOf(timeout));
+               ts.executeQuery();
+            }
             statement.execute("SET LOCAL standard_conforming_strings = on");
             if(!analyze)
             {
                // GENERIC_PLAN must not be parsed as an external JDBC bind request.
-               statement.unwrap(PgStatement.class).executeWithFlags("EXPLAIN (" + (generic ? "GENERIC_PLAN, " : "") + "FORMAT JSON) " + sql, QueryExecutor.QUERY_EXECUTE_AS_SIMPLE);
+               String explainCmd = String.join(" ", List.of(generic ? "EXPLAIN (GENERIC_PLAN, FORMAT JSON)" : "EXPLAIN (FORMAT JSON)", sql));
+               statement.unwrap(PgStatement.class).executeWithFlags(explainCmd, QueryExecutor.QUERY_EXECUTE_AS_SIMPLE);
                try(ResultSet rows = statement.getResultSet())
                {
                   rows.next();
                   return (rows.getString(1));
                }
             }
-            statement.execute("PREPARE " + preparedName + " AS " + sql);
+            statement.execute(String.join(" ", List.of("PREPARE", preparedName, "AS", sql)));
             prepared = true;
          }
          String arguments = parameters.isEmpty() ? "" : "(" + String.join(", ", Collections.nCopies(parameters.size(), "?")) + ")";
-         try(PreparedStatement statement = connection.prepareStatement("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE " + preparedName + arguments))
+         String execCmd = String.join("", List.of("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE ", preparedName, arguments));
+         try(PreparedStatement statement = connection.prepareStatement(execCmd))
          {
             for(int i = 0; i < parameters.size(); i++)
             {
@@ -301,7 +307,7 @@ public class ExplainService
             {
                try(Statement cleanup = connection.createStatement())
                {
-                  cleanup.execute("DEALLOCATE " + preparedName);
+                  cleanup.execute(String.join(" ", List.of("DEALLOCATE", preparedName)));
                }
                finally
                {

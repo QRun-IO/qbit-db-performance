@@ -184,7 +184,15 @@ class DbPerfTableStandardTest
     *******************************************************************************/
    private List<String> timestamps(Statement statement, String table) throws Exception
    {
-      try(ResultSet rows = statement.executeQuery("SELECT create_date, modify_date FROM " + table))
+      String query = switch(table)
+      {
+         case "db_perf_snapshot" -> "SELECT create_date, modify_date FROM db_perf_snapshot";
+         case "db_perf_query_snapshot" -> "SELECT create_date, modify_date FROM db_perf_query_snapshot";
+         case "db_perf_statement" -> "SELECT create_date, modify_date FROM db_perf_statement";
+         case "db_perf_attribution" -> "SELECT create_date, modify_date FROM db_perf_attribution";
+         default -> throw (new IllegalArgumentException("Unknown table: " + table));
+      };
+      try(ResultSet rows = statement.executeQuery(query))
       {
          assertThat(rows.next()).isTrue();
          return (List.of(rows.getTimestamp(1).toString().substring(0, 19), rows.getTimestamp(2).toString().substring(0, 19)));
